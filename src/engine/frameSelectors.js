@@ -613,6 +613,46 @@ export function computeCategoryFlowTimeSeries(result, numPoints) {
   return { sampleTimes, byCategory };
 }
 
+/** General-purpose one-series counterpart to computeCategoryFlowTimeSeries
+ *  above — same precompute-once, sample-and-binary-search shape, same "flow
+ *  time = time in system" definition, same sampleTimes grid formula (pass
+ *  the same numPoints used elsewhere, e.g. 150, to line up on the same
+ *  x-axis as every other Flow Time Analysis series), but over any predicate
+ *  on the truck record instead of a fixed job id or a fixed
+ *  accident/standard category. Added for the Flow Time Analysis page's
+ *  Vehicle Type dropdown (All Vehicles / Flatbed Carrier / Car Carrier),
+ *  which needs to combine with whichever Job Type / Arrival Category
+ *  selection is already active (e.g. "Air Filter Change" + "Flatbed
+ *  Carrier"), a combination too open-ended to precompute for every pair up
+ *  front the way byJob/byCategory do. Only ever called when a truck-type
+ *  filter other than "All Vehicles" is selected — the default "All
+ *  Vehicles" view keeps reading the existing precomputed byJob/byCategory
+ *  series untouched, so nothing about that existing behavior changes. */
+export function computeFilteredFlowTimeSeries(result, numPoints, predicate) {
+  const total = result.totalDuration || 1;
+  const sampleTimes = [];
+  for (let i = 0; i <= numPoints; i++) sampleTimes.push(total * i / numPoints);
+
+  const departed = result.trucks
+    .filter((tr) => predicate(tr) && tr.departureTime != null)
+    .map((tr) => ({ t: tr.departureTime, flow: tr.departureTime - tr.arrivalTime }))
+    .sort((a, b) => a.t - b.t);
+  const n = departed.length;
+  const prefix = new Array(n + 1).fill(0);
+  for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + departed[i].flow;
+
+  const series = sampleTimes.map((t2) => {
+    if (n === 0 || t2 <= 0) return null;
+    let lo = 0, hi = n - 1, ans = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (departed[mid].t <= t2) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+    if (ans < 0) return null;
+    const count = ans + 1;
+    return prefix[count] / count;
+  });
+
+  return { sampleTimes, series, totalCompleted: n };
+}
+
 /** Full-run (not "so far") totals comparing Accident Repair vs. Standard —
  *  powers the Simulation Summary panel. Computed once over the entire
  *  precomputed result (using result.totalDuration as the cutoff — every
